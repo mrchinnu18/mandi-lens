@@ -6,7 +6,8 @@ import { formatINR, formatDateTime } from '../utils/format';
 import ListenButton from '../components/ListenButton';
 
 export default function MandisCalculatorPage() {
-  const { t, localizeCrop, language, calculatorDraft, setCalculatorDraft, setLastCalculationSummary } = useApp();
+  const { t, localizeCrop, language, mode, speak, calculatorDraft, setCalculatorDraft, setLastCalculationSummary } =
+    useApp();
 
   const [villages, setVillages] = useState([]);
   const [crops, setCrops] = useState([]);
@@ -53,6 +54,12 @@ export default function MandisCalculatorPage() {
         const data = res.data.data;
         setResult(data);
         setLastCalculationSummary(data.summary);
+        if (mode === 'voice' && data.summary?.bestNetOption && payload.speakOnResult) {
+          const b = data.summary.bestNetOption;
+          speak(
+            `Best option is ${b.name}, ${b.distanceKm} kilometers away. Estimated net take-home is ${b.netTakeHome} rupees, or ${b.netPerQuintal} rupees per quintal.`
+          );
+        }
       } catch (err) {
         setError(getErrorMessage(err));
       } finally {
@@ -83,7 +90,7 @@ export default function MandisCalculatorPage() {
 
   // Initial load calculation
   useEffect(() => {
-    runCalculation(form);
+    runCalculation({ ...form, speakOnResult: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -97,7 +104,7 @@ export default function MandisCalculatorPage() {
       quantity: form.quantity,
       transportType: form.transportType,
     }));
-    runCalculation(form);
+    runCalculation({ ...form, speakOnResult: true });
   };
 
   const handleSortChange = (nextSort) => {

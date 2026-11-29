@@ -24,8 +24,16 @@ import AuthModal from '../components/AuthModal';
 export default function MainLayout({ children }) {
   const { user, language, setLanguage, t, mode, setMode, toast, setShowAuthModal } = useApp();
   const [voiceOpen, setVoiceOpen] = useState(false);
+  const [autoStartSignal, setAutoStartSignal] = useState(0);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const location = useLocation();
+
+  const openVoiceAssistant = (autoListen = false) => {
+    setVoiceOpen(true);
+    if (autoListen) {
+      setAutoStartSignal((s) => s + 1);
+    }
+  };
 
   const navItems = [
     { to: '/', label: t('nav.home'), icon: Home },
@@ -113,7 +121,7 @@ export default function MainLayout({ children }) {
                 type="button"
                 onClick={() => {
                   setMode('voice');
-                  setVoiceOpen(true);
+                  openVoiceAssistant(true);
                 }}
                 className={`flex-1 sm:flex-initial touch-btn text-sm py-2 px-4 rounded-xl border ${
                   mode === 'voice'
@@ -177,7 +185,7 @@ export default function MainLayout({ children }) {
               type="button"
               onClick={() => {
                 setMode('voice');
-                setVoiceOpen(true);
+                openVoiceAssistant(true);
               }}
               className="w-full flex items-center gap-3 px-3.5 py-3 rounded-xl font-semibold text-sm text-orange-800 bg-orange-50 hover:bg-orange-100 border border-orange-200 cursor-pointer"
             >
@@ -251,7 +259,12 @@ export default function MainLayout({ children }) {
       </nav>
 
       {/* Voice Assistant & Auth Modal */}
-      <VoiceAssistantDrawer isOpen={voiceOpen} onOpen={() => setVoiceOpen(true)} onClose={() => setVoiceOpen(false)} />
+      <VoiceAssistantDrawer
+        isOpen={voiceOpen}
+        onOpen={(autoListen) => openVoiceAssistant(Boolean(autoListen))}
+        onClose={() => setVoiceOpen(false)}
+        autoStartSignal={autoStartSignal}
+      />
       <AuthModal />
     </div>
   );

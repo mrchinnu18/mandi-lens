@@ -1,6 +1,6 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Mic, MicOff, X, Volume2, Sparkles, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Mic, MicOff, X, Volume2, Sparkles, Info, CheckCircle2, Send, ArrowRight } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { parseVoiceCommand } from '../utils/voiceParser';
 import api from '../services/api';
@@ -34,38 +34,65 @@ const SAMPLE_CHIPS = {
   ],
 };
 
-export default function VoiceAssistantDrawer({ isOpen, onOpen, onClose }) {
-  const { language, t, speak, stopSpeaking, setCalculatorDraft, calculatorDraft, mode, setMode, lastCalculationSummary } =
+export default function VoiceAssistantDrawer({ isOpen, onOpen, onClose, autoStartSignal = 0 }) {
+  const { language, t, speak, stopSpeaking, setCalculatorDraft, calculatorDraft, setMode, lastCalculationSummary } =
     useApp();
   const navigate = useNavigate();
 
   const [listening, setListening] = useState(false);
   const [transcript, setTranscript] = useState('');
-  const [sourceType, setSourceType] = useState(''); // 'SPEECH_RECOGNITION' | 'DEMO_CHIP'
+  const [typedCommand, setTypedCommand] = useState('');
+  const [sourceType, setSourceType] = useState(''); // 'SPEECH_RECOGNITION' | 'DEMO_CHIP' | 'TEXT_OR_DICTATION'
   const [assistantReply, setAssistantReply] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
+  const [noticeMsg, setNoticeMsg] = useState('');
   const [pendingSlotPrompt, setPendingSlotPrompt] = useState(null);
   const recognitionRef = useRef(null);
+  const inputRef = useRef(null);
 
   const SpeechRecognition =
     typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
 
-  useEffect(() => {
-    if (mode === 'voice' && !isOpen) {
-      onOpen();
+  const stopListening = useCallback(() => {
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // ignore
     }
-  }, [mode, isOpen, onOpen]);
+    setListening(false);
+  }, []);
+
+  const handleClose = useCallback(() => {
+    stopListening();
+    onClose();
+  }, [stopListening, onClose]);
+
+  // Support Escape key to close drawer cleanly
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        handleClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, handleClose]);
 
   const executeParsedCommand = async (rawText, origin) => {
-    setTranscript(rawText);
-    setSourceType(origin);
-    setErrorMsg('');
+    const cleaned = String(rawText || '').trim();
+    if (!cleaned) return;
 
-    const parsed = parseVoiceCommand(rawText);
+    setTranscript(cleaned);
+    setSourceType(origin);
+    setNoticeMsg('');
+
+    const parsed = parseVoiceCommand(cleaned);
     const originTag =
       origin === 'SPEECH_RECOGNITION'
-        ? 'Recognized via Web Speech API'
-        : 'Triggered via Demo Voice Chip Simulation';
+        ? 'Live Speech Recognition'
+        : origin === 'TEXT_OR_DICTATION'
+          ? 'Typed / Keyboard Dictation'
+          : 'Demo Sample Chip';
 
     if (parsed.intent === 'NAVIGATE' && parsed.targetRoute) {
       const destLabel = t(parsed.labelKey);
@@ -75,6 +102,7 @@ export default function VoiceAssistantDrawer({ isOpen, onOpen, onClose }) {
           : language === 'mr'
             ? `${destLabel} उघडत आहे. (${originTag})`
             : `Opening ${destLabel}. (${originTag})`;
+      setPendingSlotPrompt(null);
       setAssistantReply(msg);
       speak(msg);
       navigate(parsed.targetRoute);
@@ -88,6 +116,7 @@ export default function VoiceAssistantDrawer({ isOpen, onOpen, onClose }) {
           : language === 'mr'
             ? 'मंडीलेन्समध्ये स्वागत आहे. तुम्ही मंडी नफा पाहण्यासाठी, शेतकरी गटात सामील होण्यासाठी किंवा गोदाम साठवणुकीसाठी बोलू शकता.'
             : 'Welcome to MandiLens Bolkar Chalao. Say "I have 20 quintals of onion", "Show best mandi", "Read highest bid", or "Open warehouse".';
+      setPendingSlotPrompt(null);
       setAssistantReply(msg);
       speak(msg);
       return;
@@ -100,6 +129,7 @@ export default function VoiceAssistantDrawer({ isOpen, onOpen, onClose }) {
           : language === 'mr'
             ? 'ग्रेड A म्हणजे चांगला आकार, एकसारखा रंग, योग्य ओलावा आणि कमी नुकसान—जे उत्तम दर्जाच्या खरेदीदारांसाठी योग्य असते.'
             : 'Grade A means good uniform size, proper moisture, and very little damage—suitable for premium buyers. Note: this is a general illustrative guide.';
+      setPendingSlotPrompt(null);
       setAssistantReply(msg);
       speak(msg);
       navigate('/grading');
@@ -107,6 +137,7 @@ export default function VoiceAssistantDrawer({ isOpen, onOpen, onClose }) {
     }
 
     if (parsed.intent === 'READ_REMINDERS') {
+      setPendingSlotPrompt(null);
       try {
         const res = await api.get('/reminders');
         const reminders = (res.data?.data?.reminders || []).filter((r) => r.status !== 'COMPLETED');
@@ -125,6 +156,7 @@ export default function VoiceAssistantDrawer({ isOpen, onOpen, onClose }) {
     }
 
     if (parsed.intent === 'READ_BIDS') {
+      setPendingSlotPrompt(null);
       try {
         const res = await api.get('/lots');
         const openLots = (res.data?.data?.lots || []).filter((l) => l.status === 'OPEN' && l.highest_bid);
@@ -152,7 +184,7 @@ export default function VoiceAssistantDrawer({ isOpen, onOpen, onClose }) {
       const nextTransport = parsed.entities.transportType || calculatorDraft.transportType || 'Shared FPO Truck';
       const nextQty = parsed.entities.quantity || calculatorDraft.quantity;
 
-      // Never invent missing essential quantity! Ask farmer if quantity is empty
+      // Never invent missing essential quantity; prompt clearly if quantity is empty
       if (!nextQty) {
         setCalculatorDraft((prev) => ({
           ...prev,
@@ -163,10 +195,10 @@ export default function VoiceAssistantDrawer({ isOpen, onOpen, onClose }) {
         navigate('/mandis');
         const askMsg =
           language === 'hi'
-            ? `${t(`crops.${nextCrop}`)} चुना गया। कृपया मात्रा बताएं—जैसे "20 क्विंटल"।`
+            ? `${t(`crops.${nextCrop}`)} चुना गया। कृपया मात्रा बताएं—जैसे नीचे "20 क्विंटल" दबाएं या टाइप करें।`
             : language === 'mr'
-              ? `${t(`crops.${nextCrop}`)} निवडले. कृपया प्रमाण सांगा—उदा. "२० क्विंटल".`
-              : `Selected ${nextCrop} (${nextGrade}). How many quintals do you have? Please say or enter your quantity (e.g., "20 quintals").`;
+              ? `${t(`crops.${nextCrop}`)} निवडले. कृपया प्रमाण सांगा—उदा. खाली "२० क्विंटल" दाबा किंवा टाइप करा.`
+              : `Selected ${nextCrop} (${nextGrade}). How many quintals do you have? Tap a quantity below or enter it (e.g., "20 quintals").`;
         setPendingSlotPrompt(askMsg);
         setAssistantReply(askMsg);
         speak(askMsg);
@@ -209,8 +241,7 @@ export default function VoiceAssistantDrawer({ isOpen, onOpen, onClose }) {
       return;
     }
 
-    // If user mentioned "tell me my estimated profit" and we have lastCalculationSummary
-    if (/profit|take-home|मुनाफा|नफा/.test(rawText.toLowerCase()) && lastCalculationSummary?.bestNetOption) {
+    if (/profit|take-home|मुनाफा|नफा/.test(cleaned.toLowerCase()) && lastCalculationSummary?.bestNetOption) {
       const b = lastCalculationSummary.bestNetOption;
       const msg = `Your best estimated net take-home is ${formatINR(b.netTakeHome)} at ${b.name}.`;
       setAssistantReply(msg);
@@ -220,20 +251,21 @@ export default function VoiceAssistantDrawer({ isOpen, onOpen, onClose }) {
 
     const unknownMsg =
       language === 'hi'
-        ? 'मैं यह कमांड समझ नहीं पाया। कृपया नीचे दिए गए उदाहरण चिप्स दबाएं या "प्याज का मुनाफा निकालें" बोलें।'
+        ? 'मैं यह कमांड समझ नहीं पाया। कृपया नीचे दिए गए उदाहरण चिप्स दबाएं या "20 क्विंटल प्याज" बोलें/लिखें।'
         : language === 'mr'
-          ? 'हा आदेश समजला नाही. कृपया खालील उदाहरण बटने दाबा किंवा "कांद्याचा नफा मोजा" असे बोला.'
-          : 'I could not match that command. Try saying "I have 20 quintals of onion" or tap one of the sample chips below.';
+          ? 'हा आदेश समजला नाही. कृपया खालील उदाहरण बटने दाबा किंवा "२० क्विंटल कांदा" बोला/लिहा.'
+          : 'I could not match that command. Try typing or saying "I have 20 quintals of onion" or tap one of the sample chips below.';
     setAssistantReply(unknownMsg);
     speak(unknownMsg);
   };
 
-  const startListening = () => {
-    setErrorMsg('');
+  const startListening = useCallback(() => {
+    setNoticeMsg('');
     if (!SpeechRecognition) {
-      setErrorMsg(
-        'Browser speech recognition (Web Speech API) is not supported here. Please tap any sample voice command chip below to test.'
+      setNoticeMsg(
+        'Live browser SpeechRecognition is unavailable in this browser. Use keyboard voice dictation in the box below or tap any sample chip.'
       );
+      setTimeout(() => inputRef.current?.focus(), 50);
       return;
     }
 
@@ -256,11 +288,19 @@ export default function VoiceAssistantDrawer({ isOpen, onOpen, onClose }) {
       recognition.onerror = (event) => {
         setListening(false);
         if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-          setErrorMsg('Microphone permission was denied. Allow microphone access or use the sample command chips below.');
+          setNoticeMsg(
+            'Microphone permission is blocked in this browser. Allow mic access, use keyboard dictation in the box below, or tap a sample chip.'
+          );
         } else if (event.error === 'no-speech') {
-          setErrorMsg('No speech detected. Tap the microphone and speak clearly, or tap a sample chip below.');
+          setNoticeMsg('No speech detected. Tap "Tap & Speak" again and speak clearly, or tap a sample chip below.');
+        } else if (event.error === 'network') {
+          setNoticeMsg(
+            'Browser cloud speech service is unreachable in this browser environment (network). You can type/dictate in the command box below or tap any sample chip.'
+          );
         } else {
-          setErrorMsg(`Speech recognition notice (${event.error}). Use the sample chips below if needed.`);
+          setNoticeMsg(
+            `Browser speech recognition unavailable (${event.error}). Type/dictate in the box below or tap any sample chip.`
+          );
         }
       };
       recognition.onend = () => setListening(false);
@@ -269,17 +309,24 @@ export default function VoiceAssistantDrawer({ isOpen, onOpen, onClose }) {
       recognition.start();
     } catch {
       setListening(false);
-      setErrorMsg('Unable to start microphone. Please use the sample voice chips below.');
+      setNoticeMsg('Could not start browser microphone. Use the command box below or tap any sample chip.');
     }
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [SpeechRecognition, language, stopSpeaking]);
 
-  const stopListening = () => {
-    try {
-      recognitionRef.current?.stop();
-    } catch {
-      // ignore
+  // Auto-start listening when triggered from the floating Tap & Speak button
+  useEffect(() => {
+    if (isOpen && autoStartSignal > 0) {
+      startListening();
     }
-    setListening(false);
+  }, [isOpen, autoStartSignal, startListening]);
+
+  const handleTypedSubmit = (e) => {
+    e.preventDefault();
+    if (!typedCommand.trim()) return;
+    const cmd = typedCommand.trim();
+    setTypedCommand('');
+    executeParsedCommand(cmd, 'TEXT_OR_DICTATION');
   };
 
   const chips = SAMPLE_CHIPS[language] || SAMPLE_CHIPS.en;
@@ -287,17 +334,17 @@ export default function VoiceAssistantDrawer({ isOpen, onOpen, onClose }) {
   return (
     <>
       {/* Floating Bottom-Center Microphone Button */}
-      <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-40">
+      <div className="fixed bottom-16 lg:bottom-5 left-1/2 -translate-x-1/2 z-40">
         <button
           type="button"
           onClick={() => {
             setMode('voice');
-            onOpen();
+            onOpen(true);
           }}
           className="flex items-center gap-2 px-5 py-3 rounded-full bg-orange-500 hover:bg-orange-600 text-white font-bold shadow-xl border-4 border-white transition-transform hover:scale-105 cursor-pointer"
           aria-label={t('tapAndSpeak')}
         >
-          <Mic className="w-6 h-6 animate-pulse" />
+          <Mic className="w-6 h-6" />
           <span className="text-base">{t('tapAndSpeak')}</span>
         </button>
       </div>
@@ -305,6 +352,9 @@ export default function VoiceAssistantDrawer({ isOpen, onOpen, onClose }) {
       {/* Expandable Bolkar Chalao Voice Assistant Drawer */}
       {isOpen && (
         <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) handleClose();
+          }}
           className="fixed inset-0 z-50 bg-black/45 flex items-end sm:items-center justify-center p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
@@ -325,11 +375,8 @@ export default function VoiceAssistantDrawer({ isOpen, onOpen, onClose }) {
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  stopListening();
-                  onClose();
-                }}
-                className="p-2 rounded-lg hover:bg-gray-100 text-gray-600"
+                onClick={handleClose}
+                className="p-2 rounded-lg hover:bg-gray-100 text-gray-700 cursor-pointer"
                 aria-label="Close Voice Assistant"
               >
                 <X className="w-5 h-5" />
@@ -342,7 +389,7 @@ export default function VoiceAssistantDrawer({ isOpen, onOpen, onClose }) {
                 <button
                   type="button"
                   onClick={startListening}
-                  className="touch-btn bg-orange-500 hover:bg-orange-600 text-white px-7 py-4 rounded-full text-lg shadow-lg"
+                  className="touch-btn bg-orange-500 hover:bg-orange-600 text-white px-7 py-3.5 rounded-full text-lg shadow-lg"
                 >
                   <Mic className="w-6 h-6" />
                   {t('tapAndSpeak')}
@@ -351,24 +398,37 @@ export default function VoiceAssistantDrawer({ isOpen, onOpen, onClose }) {
                 <button
                   type="button"
                   onClick={stopListening}
-                  className="touch-btn bg-red-600 hover:bg-red-700 text-white px-7 py-4 rounded-full text-lg shadow-lg animate-pulse"
+                  className="touch-btn bg-red-600 hover:bg-red-700 text-white px-7 py-3.5 rounded-full text-lg shadow-lg animate-pulse"
                 >
                   <MicOff className="w-6 h-6" />
                   {t('stopListening')} ({t('listening')})
                 </button>
               )}
 
-              {!SpeechRecognition && (
-                <p className="mt-2 text-xs text-amber-800">
-                  Live browser SpeechRecognition is unavailable in this browser. Sample command chips below trigger the exact same parser & actions.
-                </p>
-              )}
+              {/* Direct Command / Keyboard Voice-Typing Input */}
+              <form onSubmit={handleTypedSubmit} className="w-full mt-3 flex gap-2">
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={typedCommand}
+                  onChange={(e) => setTypedCommand(e.target.value)}
+                  placeholder="Or type / use keyboard mic (e.g. 20 quintals onion)"
+                  className="flex-1 px-3.5 py-2.5 rounded-xl border border-orange-300 bg-white text-sm"
+                />
+                <button
+                  type="submit"
+                  className="touch-btn bg-emerald-700 hover:bg-emerald-800 text-white px-4 text-sm"
+                  aria-label="Run command"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              </form>
             </div>
 
-            {errorMsg && (
-              <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm flex items-start gap-2">
-                <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-                <span>{errorMsg}</span>
+            {noticeMsg && (
+              <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-sm flex items-start gap-2">
+                <Info className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+                <span>{noticeMsg}</span>
               </div>
             )}
 
@@ -383,23 +443,37 @@ export default function VoiceAssistantDrawer({ isOpen, onOpen, onClose }) {
                         : 'bg-amber-100 text-amber-900'
                     }`}
                   >
-                    {sourceType === 'SPEECH_RECOGNITION' ? 'Live Speech Recognition' : 'Demo Simulation Chip'}
+                    {sourceType === 'SPEECH_RECOGNITION'
+                      ? 'Live Speech Recognition'
+                      : sourceType === 'TEXT_OR_DICTATION'
+                        ? 'Typed / Keyboard Dictation'
+                        : 'Demo Simulation Chip'}
                   </span>
                 </div>
                 <p className="font-semibold text-gray-900">“{transcript}”</p>
                 {assistantReply && (
-                  <div className="pt-2 border-t border-gray-200 flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-2 text-sm text-emerald-900">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-                      <span>{assistantReply}</span>
+                  <div className="pt-2 border-t border-gray-200 space-y-2">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-2 text-sm text-emerald-900">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                        <span>{assistantReply}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => speak(assistantReply)}
+                        className="p-2 rounded-lg bg-amber-100 text-amber-900 shrink-0 cursor-pointer"
+                        aria-label={t('listenBtn')}
+                      >
+                        <Volume2 className="w-4 h-4" />
+                      </button>
                     </div>
                     <button
                       type="button"
-                      onClick={() => speak(assistantReply)}
-                      className="p-2 rounded-lg bg-amber-100 text-amber-900 shrink-0"
-                      aria-label={t('listenBtn')}
+                      onClick={handleClose}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 bg-emerald-100 hover:bg-emerald-200 px-3 py-1.5 rounded-lg cursor-pointer"
                     >
-                      <Volume2 className="w-4 h-4" />
+                      <span>View Updated Page</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 )}
@@ -407,8 +481,22 @@ export default function VoiceAssistantDrawer({ isOpen, onOpen, onClose }) {
             )}
 
             {pendingSlotPrompt && (
-              <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-sm">
-                <strong>Missing Info Needed:</strong> {pendingSlotPrompt}
+              <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-sm space-y-2">
+                <div>
+                  <strong>Missing Info Needed:</strong> {pendingSlotPrompt}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {['10 quintals', '20 quintals', '50 quintals'].map((qChip) => (
+                    <button
+                      key={qChip}
+                      type="button"
+                      onClick={() => executeParsedCommand(qChip, 'DEMO_CHIP')}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-amber-400 text-amber-950 font-bold text-xs hover:bg-amber-100 cursor-pointer"
+                    >
+                      {qChip}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 
