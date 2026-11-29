@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+server/node_modules/
+client/node_modules/
+
+# Build outputs
+client/dist/
+
+# Environment files
+.env
+server/.env
+client/.env
+
+# Local SQLite database (auto-created and seeded on startup)
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Logs & OS files
+*.log
+.DS_Store

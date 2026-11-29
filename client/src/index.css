@@ -1,0 +1,55 @@
+@import "tailwindcss";
+
+@layer base {
+  html {
+    font-family: "Noto Sans", "Noto Sans Devanagari", system-ui, -apple-system, sans-serif;
+    font-size: 16px;
+  }
+
+  body {
+    background-color: #f7faf6;
+    color: #1f2937;
+    min-height: 100vh;
+    padding-bottom: 92px;
+  }
+
+  button,
+  a,
+  select,
+  input {
+    font-size: 16px;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 3px solid #f59e0b;
+    outline-offset: 2px;
+  }
+}
+
+.touch-btn {
+  min-height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  font-weight: 600;
+  border-radius: 0.75rem;
+  padding: 0.65rem 1.1rem;
+  transition: background-color 0.15s ease, transform 0.1s ease;
+  cursor: pointer;
+}
+
+.touch-btn:active {
+  transform: scale(0.98);
+}
+
+.card-surface {
+  background-color: #ffffff;
+  border: 1px solid #d9e4d7;
+  border-radius: 1rem;
+  box-shadow: 0 2px 8px rgba(20, 83, 45, 0.05);
+}
