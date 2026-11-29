@@ -6,7 +6,9 @@ import { DatabaseSync } from 'node:sqlite';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const defaultDbPath = path.resolve(__dirname, '../../data/mandilens.db');
+const defaultDbPath = process.env.VERCEL
+  ? '/tmp/mandilens.db'
+  : path.resolve(__dirname, '../../data/mandilens.db');
 const dbPath = process.env.DB_PATH
   ? path.resolve(__dirname, '..', process.env.DB_PATH)
   : defaultDbPath;

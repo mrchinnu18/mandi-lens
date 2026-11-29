@@ -21,6 +21,11 @@ const rpName = process.env.WEBAUTHN_RP_NAME || 'MandiLens';
 const rpID = process.env.WEBAUTHN_RP_ID || 'localhost';
 const expectedOrigin = process.env.WEBAUTHN_ORIGIN || 'http://localhost:5173';
 
+function getEffectiveRpId(req) {
+  if (process.env.WEBAUTHN_RP_ID && req.hostname === 'localhost') return process.env.WEBAUTHN_RP_ID;
+  return req.hostname || rpID;
+}
+
 function getAllowedOrigins(req) {
   const origins = new Set([expectedOrigin, 'http://localhost:5173', 'http://127.0.0.1:5173']);
   if (req.headers.origin) origins.add(req.headers.origin);
@@ -133,7 +138,7 @@ router.post('/passkey/register-options', authRateLimiter, requireAuth, async (re
 
     const options = await generateRegistrationOptions({
       rpName,
-      rpID: req.hostname === '127.0.0.1' ? '127.0.0.1' : rpID,
+      rpID: getEffectiveRpId(req),
       userName: user.phone || `farmer-${user.id}`,
       userDisplayName: user.display_name,
       attestationType: 'none',
@@ -172,7 +177,7 @@ router.post('/passkey/register-verify', authRateLimiter, requireAuth, async (req
       return fail(res, 'Passkey registration challenge expired. Please try again.', 400);
     }
 
-    const effectiveRpId = req.hostname === '127.0.0.1' ? '127.0.0.1' : rpID;
+    const effectiveRpId = getEffectiveRpId(req);
 
     const verification = await verifyRegistrationResponse({
       response,
@@ -228,7 +233,7 @@ router.post('/passkey/login-options', authRateLimiter, async (req, res) => {
     }
 
     const options = await generateAuthenticationOptions({
-      rpID: req.hostname === '127.0.0.1' ? '127.0.0.1' : rpID,
+      rpID: getEffectiveRpId(req),
       userVerification: 'preferred',
       allowCredentials,
     });
@@ -265,7 +270,7 @@ router.post('/passkey/login-verify', authRateLimiter, async (req, res) => {
       return fail(res, 'Login challenge expired. Please try again.', 400);
     }
 
-    const effectiveRpId = req.hostname === '127.0.0.1' ? '127.0.0.1' : rpID;
+    const effectiveRpId = getEffectiveRpId(req);
 
     const verification = await verifyAuthenticationResponse({
       response,
