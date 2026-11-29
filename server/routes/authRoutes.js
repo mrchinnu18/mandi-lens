@@ -85,7 +85,12 @@ router.post('/register', authRateLimiter, (req, res) => {
   setSessionCookie(res, token);
   logAudit(db, user.id, 'USER', user.id, 'REGISTER', `Registered user ${user.display_name}`);
 
-  return ok(res, { user: { ...user, is_demo: Boolean(user.is_demo) }, sessionToken: token }, 'Account created successfully', 201);
+  return ok(
+    res,
+    { user: { ...user, is_demo: Boolean(user.is_demo), hasPasskey: false }, sessionToken: token },
+    'Account created successfully',
+    201
+  );
 });
 
 router.post('/demo-login', authRateLimiter, (req, res) => {
@@ -340,6 +345,52 @@ router.put('/language', requireAuth, (req, res) => {
   }
   db.prepare('UPDATE users SET preferred_language = ? WHERE id = ?').run(language, req.user.id);
   return ok(res, { preferred_language: language }, 'Preferred language updated');
+});
+
+router.put('/profile', requireAuth, (req, res) => {
+  const { display_name, phone, village, district, preferred_language, role } = req.body || {};
+
+  if (!display_name || String(display_name).trim().length < 2) {
+    return fail(res, 'Please enter your name (at least 2 characters).', 400);
+  }
+
+  const cleanPhone = phone ? String(phone).replace(/\D/g, '') : null;
+  if (cleanPhone && cleanPhone.length < 10) {
+    return fail(res, 'Please enter a valid 10-digit mobile number.', 400);
+  }
+
+  if (cleanPhone) {
+    const existing = db.prepare('SELECT id FROM users WHERE phone = ? AND id != ?').get(cleanPhone, req.user.id);
+    if (existing) {
+      return fail(res, 'Another account is already using this mobile number.', 409);
+    }
+  }
+
+  const allowedLangs = ['en', 'hi', 'mr'];
+  const lang = allowedLangs.includes(preferred_language) ? preferred_language : req.user.preferred_language || 'en';
+  const safeRole = ['FARMER', 'FPO_ADMIN'].includes(role) ? role : req.user.role || 'FARMER';
+  const safeVillage = village && String(village).trim() ? String(village).trim() : req.user.village || 'Niphad';
+  const safeDistrict = district && String(district).trim() ? String(district).trim() : req.user.district || 'Nashik';
+
+  db.prepare(`
+    UPDATE users
+    SET display_name = ?, phone = ?, village = ?, district = ?, preferred_language = ?, role = ?
+    WHERE id = ?
+  `).run(String(display_name).trim(), cleanPhone, safeVillage, safeDistrict, lang, safeRole, req.user.id);
+
+  const updated = db.prepare(`
+    SELECT id, display_name, phone, village, district, state, preferred_language, role, is_demo
+    FROM users WHERE id = ?
+  `).get(req.user.id);
+
+  const passkeyCount = db.prepare('SELECT COUNT(*) as count FROM passkey_credentials WHERE user_id = ?').get(req.user.id).count;
+  logAudit(db, req.user.id, 'USER', req.user.id, 'UPDATE_PROFILE', `Updated profile for ${updated.display_name}`);
+
+  return ok(
+    res,
+    { user: { ...updated, is_demo: Boolean(updated.is_demo), hasPasskey: passkeyCount > 0 } },
+    'Profile saved successfully'
+  );
 });
 
 router.post('/logout', (req, res) => {

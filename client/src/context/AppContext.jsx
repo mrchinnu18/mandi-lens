@@ -154,6 +154,24 @@ export function AppProvider({ children }) {
     [showToast]
   );
 
+  const updateProfile = useCallback(
+    async (profileData) => {
+      const res = await api.put('/auth/profile', profileData);
+      const updatedUser = res.data?.data?.user;
+      if (updatedUser) {
+        setUser(updatedUser);
+        setCalculatorDraft((prev) => ({ ...prev, village: updatedUser.village || prev.village }));
+        if (updatedUser.preferred_language && TRANSLATIONS[updatedUser.preferred_language]) {
+          setLanguageState(updatedUser.preferred_language);
+          localStorage.setItem('mandilens_lang', updatedUser.preferred_language);
+        }
+      }
+      showToast(res.data?.message || 'Profile saved successfully');
+      return updatedUser;
+    },
+    [showToast]
+  );
+
   const logout = useCallback(async () => {
     try {
       await api.post('/auth/logout');
@@ -181,6 +199,7 @@ export function AppProvider({ children }) {
         authLoading,
         refreshMe,
         demoLogin,
+        updateProfile,
         logout,
         language,
         setLanguage,

@@ -1,14 +1,34 @@
 import React, { useState, useEffect } from 'react';
-import { X, Fingerprint, UserPlus, CheckCircle2, AlertTriangle, ShieldCheck } from 'lucide-react';
+import { X, Fingerprint, UserPlus, CheckCircle2, AlertTriangle, ShieldCheck, Save } from 'lucide-react';
 import { startRegistration, startAuthentication } from '@simplewebauthn/browser';
 import api, { getErrorMessage } from '../services/api';
 import { useApp } from '../context/AppContext';
 
 export default function AuthModal() {
-  const { user, setUser, showAuthModal, setShowAuthModal, demoLogin, showToast, refreshMe } = useApp();
-  const [tab, setTab] = useState('demo'); // 'demo' | 'passkey' | 'register'
+  const {
+    user,
+    setUser,
+    showAuthModal,
+    setShowAuthModal,
+    demoLogin,
+    updateProfile,
+    showToast,
+    refreshMe,
+    language,
+    setCalculatorDraft,
+  } = useApp();
+
+  const [tab, setTab] = useState('profile'); // 'profile' | 'demo' | 'passkey' | 'register'
   const [demoAccounts, setDemoAccounts] = useState([]);
   const [phone, setPhone] = useState('');
+  const [profileForm, setProfileForm] = useState({
+    display_name: '',
+    phone: '',
+    village: 'Niphad',
+    district: 'Nashik',
+    preferred_language: 'en',
+    role: 'FARMER',
+  });
   const [regForm, setRegForm] = useState({
     display_name: '',
     phone: '',
@@ -18,24 +38,67 @@ export default function AuthModal() {
   });
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
   const [webAuthnSupported, setWebAuthnSupported] = useState(false);
 
   useEffect(() => {
     setWebAuthnSupported(Boolean(window.PublicKeyCredential));
     if (showAuthModal) {
+      setErrorMsg('');
+      setSuccessMsg('');
+      setTab(user ? 'profile' : 'demo');
       api
         .get('/auth/demo-accounts')
         .then((res) => setDemoAccounts(res.data?.data?.accounts || []))
         .catch(() => {});
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showAuthModal]);
 
+  useEffect(() => {
+    if (showAuthModal && user) {
+      setProfileForm({
+        display_name: user.display_name || '',
+        phone: user.phone || '',
+        village: user.village || 'Niphad',
+        district: user.district || 'Nashik',
+        preferred_language: user.preferred_language || language || 'en',
+        role: user.role || 'FARMER',
+      });
+    }
+  }, [showAuthModal, user, language]);
+
+  useEffect(() => {
+    if (!showAuthModal) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setShowAuthModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showAuthModal, setShowAuthModal]);
+
   if (!showAuthModal) return null;
+
+  const handleSaveProfile = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      await updateProfile(profileForm);
+      setSuccessMsg('Profile saved! Your updated name, village, and preferences are persisted in the database.');
+    } catch (err) {
+      setErrorMsg(getErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleRegisterPasskeyForCurrentUser = async () => {
     if (!user) return;
     setBusy(true);
     setErrorMsg('');
+    setSuccessMsg('');
     try {
       const optRes = await api.post('/auth/passkey/register-options');
       const { options, challengeId } = optRes.data.data;
@@ -46,6 +109,7 @@ export default function AuthModal() {
       });
       if (verRes.data?.data?.verified) {
         showToast('Passkey saved on this device! You can now sign in with fingerprint, face, or device PIN.');
+        setSuccessMsg('Passkey registered on this device.');
         await refreshMe();
       }
     } catch (err) {
@@ -64,6 +128,7 @@ export default function AuthModal() {
     e.preventDefault();
     setBusy(true);
     setErrorMsg('');
+    setSuccessMsg('');
     try {
       const optRes = await api.post('/auth/passkey/login-options', { phone: phone || undefined });
       const { options, challengeId } = optRes.data.data;
@@ -77,6 +142,7 @@ export default function AuthModal() {
         localStorage.setItem('mandilens_session_token', verRes.data.data.sessionToken);
       }
       setUser(loggedUser);
+      setCalculatorDraft((prev) => ({ ...prev, village: loggedUser?.village || prev.village }));
       showToast(`Welcome back, ${loggedUser.display_name}`);
       setShowAuthModal(false);
     } catch (err) {
@@ -95,14 +161,20 @@ export default function AuthModal() {
     e.preventDefault();
     setBusy(true);
     setErrorMsg('');
+    setSuccessMsg('');
     try {
-      const res = await api.post('/auth/register', regForm);
+      const res = await api.post('/auth/register', {
+        ...regForm,
+        preferred_language: language,
+      });
       const newUser = res.data?.data?.user;
       if (res.data?.data?.sessionToken) {
         localStorage.setItem('mandilens_session_token', res.data.data.sessionToken);
       }
       setUser(newUser);
-      showToast(`Account created for ${newUser.display_name}!`);
+      setCalculatorDraft((prev) => ({ ...prev, village: newUser?.village || prev.village }));
+      setRegForm({ display_name: '', phone: '', village: 'Niphad', district: 'Nashik', role: 'FARMER' });
+      showToast(`Account created and saved for ${newUser.display_name}!`);
       setShowAuthModal(false);
     } catch (err) {
       setErrorMsg(getErrorMessage(err));
@@ -113,21 +185,24 @@ export default function AuthModal() {
 
   return (
     <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) setShowAuthModal(false);
+      }}
       className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Farmer Sign In and Passkey Authentication"
+      aria-label="Farmer Profile, Account and Passkey"
     >
       <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-emerald-200 p-5">
         <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-6 h-6 text-emerald-700" />
-            <h2 className="text-xl font-bold text-gray-900">Farmer Account & Passkey</h2>
+            <h2 className="text-xl font-bold text-gray-900">Farmer Profile & Passkey</h2>
           </div>
           <button
             type="button"
             onClick={() => setShowAuthModal(false)}
-            className="p-2 rounded-lg hover:bg-gray-100 text-gray-600"
+            className="p-2 rounded-lg hover:bg-gray-100 text-gray-600 cursor-pointer"
             aria-label="Close"
           >
             <X className="w-5 h-5" />
@@ -156,14 +231,30 @@ export default function AuthModal() {
           </div>
         )}
 
-        <div className="grid grid-cols-3 gap-2 mb-4">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4">
+          {user && (
+            <button
+              type="button"
+              onClick={() => {
+                setTab('profile');
+                setErrorMsg('');
+                setSuccessMsg('');
+              }}
+              className={`py-2.5 px-2 rounded-xl font-semibold text-xs sm:text-sm border cursor-pointer ${
+                tab === 'profile' ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-gray-50 text-gray-700 border-gray-200'
+              }`}
+            >
+              My Profile
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
               setTab('demo');
               setErrorMsg('');
+              setSuccessMsg('');
             }}
-            className={`py-2.5 px-2 rounded-xl font-semibold text-sm border ${
+            className={`py-2.5 px-2 rounded-xl font-semibold text-xs sm:text-sm border cursor-pointer ${
               tab === 'demo' ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-gray-50 text-gray-700 border-gray-200'
             }`}
           >
@@ -174,8 +265,9 @@ export default function AuthModal() {
             onClick={() => {
               setTab('passkey');
               setErrorMsg('');
+              setSuccessMsg('');
             }}
-            className={`py-2.5 px-2 rounded-xl font-semibold text-sm border ${
+            className={`py-2.5 px-2 rounded-xl font-semibold text-xs sm:text-sm border cursor-pointer ${
               tab === 'passkey' ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-gray-50 text-gray-700 border-gray-200'
             }`}
           >
@@ -186,8 +278,9 @@ export default function AuthModal() {
             onClick={() => {
               setTab('register');
               setErrorMsg('');
+              setSuccessMsg('');
             }}
-            className={`py-2.5 px-2 rounded-xl font-semibold text-sm border ${
+            className={`py-2.5 px-2 rounded-xl font-semibold text-xs sm:text-sm border cursor-pointer ${
               tab === 'register' ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-gray-50 text-gray-700 border-gray-200'
             }`}
           >
@@ -202,6 +295,91 @@ export default function AuthModal() {
           </div>
         )}
 
+        {successMsg && (
+          <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-sm flex items-start gap-2">
+            <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+            <span>{successMsg}</span>
+          </div>
+        )}
+
+        {tab === 'profile' && user && (
+          <form onSubmit={handleSaveProfile} className="space-y-3">
+            <div>
+              <label className="block text-sm font-semibold text-gray-700 mb-1">Full Name *</label>
+              <input
+                type="text"
+                required
+                value={profileForm.display_name}
+                onChange={(e) => setProfileForm({ ...profileForm, display_name: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-gray-700 mb-1">10-Digit Mobile Number</label>
+              <input
+                type="tel"
+                value={profileForm.phone}
+                onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
+                placeholder="e.g. 9876543210"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-1">Village</label>
+                <input
+                  type="text"
+                  value={profileForm.village}
+                  onChange={(e) => setProfileForm({ ...profileForm, village: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-1">District</label>
+                <input
+                  type="text"
+                  value={profileForm.district}
+                  onChange={(e) => setProfileForm({ ...profileForm, district: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-1">Preferred Language</label>
+                <select
+                  value={profileForm.preferred_language}
+                  onChange={(e) => setProfileForm({ ...profileForm, preferred_language: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 bg-white"
+                >
+                  <option value="en">English</option>
+                  <option value="hi">हिन्दी (Hindi)</option>
+                  <option value="mr">मराठी (Marathi)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-1">Role</label>
+                <select
+                  value={profileForm.role}
+                  onChange={(e) => setProfileForm({ ...profileForm, role: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 bg-white"
+                >
+                  <option value="FARMER">Farmer</option>
+                  <option value="FPO_ADMIN">FPO Coordinator</option>
+                </select>
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={busy}
+              className="touch-btn w-full bg-emerald-700 hover:bg-emerald-800 text-white"
+            >
+              <Save className="w-5 h-5" />
+              {busy ? 'Saving...' : 'Save Profile'}
+            </button>
+          </form>
+        )}
+
         {tab === 'demo' && (
           <div className="space-y-3">
             <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-sm">
@@ -213,7 +391,7 @@ export default function AuthModal() {
                 type="button"
                 disabled={busy}
                 onClick={() => demoLogin(acc.id)}
-                className={`w-full text-left p-3.5 rounded-xl border transition flex items-center justify-between ${
+                className={`w-full text-left p-3.5 rounded-xl border transition flex items-center justify-between cursor-pointer ${
                   user?.id === acc.id
                     ? 'border-emerald-600 bg-emerald-50'
                     : 'border-gray-200 hover:border-emerald-400 hover:bg-emerald-50/40'
@@ -314,6 +492,17 @@ export default function AuthModal() {
                   className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300"
                 />
               </div>
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-gray-700 mb-1">Role</label>
+              <select
+                value={regForm.role}
+                onChange={(e) => setRegForm({ ...regForm, role: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 bg-white"
+              >
+                <option value="FARMER">Farmer</option>
+                <option value="FPO_ADMIN">FPO Coordinator</option>
+              </select>
             </div>
             <button
               type="submit"
